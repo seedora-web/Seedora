@@ -1,0 +1,32 @@
+import { NextResponse } from 'next/server';
+import { getAuthenticatedAdmin } from '@/lib/admin-auth';
+import { createAdminSupabase } from '@/lib/supabase/admin';
+
+export async function GET() {
+  const admin = await getAuthenticatedAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const supabase = createAdminSupabase();
+  const { data, error } = await supabase
+    .from('orders')
+    .select('*, order_items(*)')
+    .order('created_at', { ascending: false });
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ orders: data });
+}
+
+export async function PATCH(request: Request) {
+  const admin = await getAuthenticatedAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const { order_id, status } = await request.json();
+  if (!order_id || !status) return NextResponse.json({ error: 'Missing order_id or status' }, { status: 400 });
+
+  const supabase = createAdminSupabase();
+  const { error } = await supabase.rpc('update_order_status_atomic', {
+    p_order_id: order_id,
+    p_new_status: status,
+  });
+  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  return NextResponse.json({ ok: true });
+}
