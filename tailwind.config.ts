@@ -22,7 +22,7 @@ const config: Config = {
         },
       },
       fontFamily: {
-        sans: ['var(--font-cairo)', 'sans-serif'],
+        sans: ['Cairo', 'system-ui', 'sans-serif'],
       },
     },
   },

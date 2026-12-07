@@ -12,10 +12,10 @@ export async function POST(request: Request) {
 
   const ext = file.name.split('.').pop() || 'jpg';
   const path = `products/${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
-  const buffer = Buffer.from(await file.arrayBuffer());
+  const bytes = new Uint8Array(await file.arrayBuffer());
 
   const supabase = createAdminSupabase();
-  const { error } = await supabase.storage.from('product-images').upload(path, buffer, {
+  const { error } = await supabase.storage.from('product-images').upload(path, bytes, {
     contentType: file.type || 'image/jpeg',
     upsert: true,
   });
