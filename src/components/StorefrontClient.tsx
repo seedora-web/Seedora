@@ -245,7 +245,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
         {/* CATALOG */}
         <section id="catalog" className="space-y-4 sm:space-y-5 -mt-1 sm:-mt-2">
           {/* Elevated & Larger Category Buttons */}
-          <div className="flex items-center gap-2.5 sm:gap-3 overflow-x-auto no-scrollbar pb-1.5 sm:flex-wrap sm:overflow-visible">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:overflow-visible">
             {CATEGORIES.map((c) => {
               const Icon = CATEGORY_ICONS[c.id];
               const active = category === c.id;
@@ -254,13 +254,13 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                   key={c.id}
                   type="button"
                   onClick={() => setCategory(c.id)}
-                  className={`shrink-0 px-5 sm:px-6 py-3 sm:py-3.5 min-h-[48px] sm:min-h-[54px] rounded-2xl text-sm sm:text-base font-extrabold border-2 flex items-center gap-2 transition-all active:scale-95 ${
+                  className={`shrink-0 px-3 sm:px-4 py-1.5 sm:py-2 min-h-[36px] sm:min-h-[40px] rounded-xl text-xs sm:text-sm font-bold border flex items-center gap-1.5 transition-all active:scale-95 ${
                     active
-                      ? 'bg-seedora-900 text-seedora-cream border-seedora-900 shadow-md ring-2 ring-seedora-900/20'
+                      ? 'bg-seedora-900 text-seedora-cream border-seedora-900 shadow-sm'
                       : 'bg-white text-seedora-950 border-slate-200 hover:border-seedora-900/50 hover:bg-seedora-50/60 shadow-sm'
                   }`}
                 >
-                  <Icon className="w-5 h-5 shrink-0" />
+                  <Icon className="w-4 h-4 shrink-0" />
                   <span>{c.label}</span>
                 </button>
               );
