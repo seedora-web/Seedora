@@ -20,7 +20,6 @@ import {
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { CATEGORIES, formatPrice, getCategoryLabel } from '@/lib/constants';
-import { createClient } from '@/lib/supabase/client';
 import type { CartItem, Product, ProductCategory } from '@/types/database';
 
 interface StorefrontClientProps {
@@ -161,15 +160,13 @@ export default function StorefrontClient({ initialProducts, configError }: Store
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'تعذر إتمام الطلب');
 
-      const supabase = createClient();
-
-      const { data: refreshed } = await supabase
-        .from('products')
-        .select('*')
-        .eq('is_active', true)
-        .order('created_at', { ascending: false });
-
-      if (refreshed) setProducts(refreshed as Product[]);
+      // Deduct ordered quantities from local UI state immediately (already committed atomically in Supabase)
+      setProducts((prev) =>
+        prev.map((p) => {
+          const ordered = cart.find((c) => c.product.id === p.id);
+          return ordered ? { ...p, stock: Math.max(0, p.stock - ordered.quantity) } : p;
+        })
+      );
       setCreatedOrder({
         order_code: data.order_code,
         total: Number(data.total),
