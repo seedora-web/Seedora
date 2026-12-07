@@ -7,7 +7,9 @@
 .DS_Store
 *.pem
 npm-debug.log*
-.env*.local
+.env
+.env.*
+!.env.example
 .dev.vars
 .vercel
 *.tsbuildinfo

@@ -4,11 +4,26 @@ import { cookies } from 'next/headers';
 export const ADMIN_COOKIE_NAME = 'seedora_admin_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 12; // 12 hours
 
+// Compares SHA-256 digests so the comparison is constant-time AND does not leak length.
 function safeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, 'utf8');
-  const bufB = Buffer.from(b, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+  const hA = crypto.createHash('sha256').update(a, 'utf8').digest();
+  const hB = crypto.createHash('sha256').update(b, 'utf8').digest();
+  return crypto.timingSafeEqual(hA, hB);
+}
+
+// Values copied from .env.example / README must never be accepted in production.
+const KNOWN_WEAK_VALUES = [
+  'sdr-9f4k2x8m7q1v5p3z9w6c',
+  'ChangeMeToAStrongPassword!2026',
+  'replace-with-a-random-64-char-secret-string-for-hmac-signing',
+];
+
+function envIsStrong(e: { slug: string; email: string; password: string; sessionSecret: string }): boolean {
+  if (KNOWN_WEAK_VALUES.some((w) => [e.slug, e.password, e.sessionSecret].includes(w))) return false;
+  if (e.slug.length < 16) return false;
+  if (e.password.length < 12) return false;
+  if (e.sessionSecret.length < 32) return false;
+  return true;
 }
 
 export function getAdminEnv() {
@@ -20,15 +35,18 @@ export function getAdminEnv() {
 }
 
 export function isValidPortalSlug(candidate: string): boolean {
-  const { slug } = getAdminEnv();
-  if (!slug || slug.length < 12) return false;
-  return safeEqual(candidate, slug);
+  const env = getAdminEnv();
+  if (!envIsStrong(env)) return false;
+  return safeEqual(candidate, env.slug);
 }
 
 export function verifyAdminCredentials(email: string, password: string): boolean {
   const env = getAdminEnv();
-  if (!env.email || !env.password || !env.sessionSecret) return false;
-  return safeEqual(email.trim().toLowerCase(), env.email.toLowerCase()) && safeEqual(password, env.password);
+  if (!env.email || !envIsStrong(env)) return false;
+  // Evaluate both comparisons (no short-circuit) so timing doesn't reveal which field was wrong.
+  const emailOk = safeEqual(email.trim().toLowerCase(), env.email.toLowerCase());
+  const passOk = safeEqual(password, env.password);
+  return emailOk && passOk;
 }
 
 // Binding the HMAC key to email + password ensures changing credentials in Vercel
@@ -51,7 +69,7 @@ export function createAdminSessionToken(email: string): string {
 export function verifyAdminSessionToken(token: string | undefined): { email: string } | null {
   if (!token) return null;
   const env = getAdminEnv();
-  if (!env.sessionSecret || !env.email || !env.password) return null;
+  if (!env.email || !envIsStrong(env)) return null;
 
   const parts = token.split('.');
   if (parts.length !== 2) return null;

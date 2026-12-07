@@ -11,7 +11,7 @@ export async function GET() {
     .from('orders')
     .select('*, order_items(*)')
     .order('created_at', { ascending: false });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: 'خطأ في الخادم' }, { status: 500 });
   return NextResponse.json({ orders: data });
 }
 
@@ -21,12 +21,15 @@ export async function PATCH(request: Request) {
 
   const { order_id, status } = await request.json();
   if (!order_id || !status) return NextResponse.json({ error: 'Missing order_id or status' }, { status: 400 });
+  if (!['pending', 'confirmed', 'shipping', 'completed', 'cancelled'].includes(status)) {
+    return NextResponse.json({ error: 'حالة غير صالحة' }, { status: 400 });
+  }
 
   const supabase = createAdminSupabase();
   const { error } = await supabase.rpc('update_order_status_atomic', {
     p_order_id: order_id,
     p_new_status: status,
   });
-  if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  if (error) return NextResponse.json({ error: 'تعذر تنفيذ العملية' }, { status: 400 });
   return NextResponse.json({ ok: true });
 }
