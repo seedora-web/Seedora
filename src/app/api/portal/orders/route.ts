@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedAdmin } from '@/lib/admin-auth';
+import { assertSameOrigin, isUuid } from '@/lib/security';
 import { createAdminSupabase } from '@/lib/supabase/admin';
 
 export async function GET() {
@@ -16,11 +17,14 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
+  if (!assertSameOrigin(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const admin = await getAuthenticatedAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { order_id, status } = await request.json();
-  if (!order_id || !status) return NextResponse.json({ error: 'Missing order_id or status' }, { status: 400 });
+  if (!isUuid(order_id) || typeof status !== 'string') {
+    return NextResponse.json({ error: 'بيانات الطلب غير صالحة' }, { status: 400 });
+  }
   if (!['pending', 'confirmed', 'shipping', 'completed', 'cancelled'].includes(status)) {
     return NextResponse.json({ error: 'حالة غير صالحة' }, { status: 400 });
   }

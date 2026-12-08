@@ -1,19 +1,36 @@
 -- ============================================================================
--- Seedora — Security Hardening Migration  (idempotent: safe to run more than once)
--- Run AFTER schema.sql, in: Supabase Dashboard -> SQL Editor -> New Query
+-- Seedora — Complete Security Hardening Migration v2 (Idempotent)
+-- Run in: Supabase Dashboard -> SQL Editor -> New Query
 -- ============================================================================
 
--- 1) Login brute-force tracking table (used by /api/portal/login via service role only)
+-- 1) Login brute-force tracking table (service_role only)
 create table if not exists public.admin_login_attempts (
   id bigint generated always as identity primary key,
   ip text not null,
   created_at timestamptz not null default now()
 );
 create index if not exists idx_admin_login_attempts_ip_time on public.admin_login_attempts(ip, created_at desc);
-alter table public.admin_login_attempts enable row level security;  -- no policies = no anon/auth access
-revoke all on public.admin_login_attempts from anon, authenticated;
+alter table public.admin_login_attempts enable row level security;
+revoke all on public.admin_login_attempts from public, anon, authenticated;
 
--- 2) Stop publishing PII tables to Realtime (the app only uses Realtime *broadcast*, never postgres_changes)
+-- 2) Unified IP rate-limiting table for public APIs (orders & chat_start — service_role only)
+create table if not exists public.rate_limit_hits (
+  id bigint generated always as identity primary key,
+  scope text not null check (scope in ('orders', 'chat_start')),
+  ip text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists idx_rate_limit_hits_lookup on public.rate_limit_hits(scope, ip, created_at desc);
+alter table public.rate_limit_hits enable row level security;
+revoke all on public.rate_limit_hits from public, anon, authenticated;
+
+-- Ensure service_role has full privileges on all tables/sequences
+grant usage on schema public to anon, authenticated, service_role;
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
+grant select on public.products to anon, authenticated;
+
+-- 3) Stop publishing PII tables to Realtime (only Realtime Broadcast is used)
 do $$
 begin
   if exists (select 1 from pg_publication_tables where pubname='supabase_realtime' and tablename='orders') then
@@ -27,7 +44,7 @@ begin
   end if;
 end $$;
 
--- 3) Server-side limits on columns (defense in depth, even if someone calls the RPCs directly with the anon key)
+-- 4) Server-side length constraints
 alter table public.orders drop constraint if exists orders_len_chk;
 alter table public.orders add constraint orders_len_chk check (
   char_length(customer_name) <= 100 and char_length(city) <= 100 and char_length(phone) <= 30 and char_length(notes) <= 1000
@@ -39,13 +56,13 @@ alter table public.chat_sessions add constraint chat_sessions_len_chk check (
 alter table public.chat_messages drop constraint if exists chat_messages_len_chk;
 alter table public.chat_messages add constraint chat_messages_len_chk check (char_length(body) <= 2000) not valid;
 
--- 4) create_order_atomic — validation + per-phone rate limit + merge duplicate lines
+-- 5) create_order_atomic — service_role ONLY, merges duplicate product_ids, deadlock-safe row locking
 create or replace function public.create_order_atomic(
   p_customer_name text, p_phone text, p_city text, p_notes text, p_items jsonb
 ) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
-  v_order_id uuid; v_order_code text; v_item jsonb; v_product record; v_qty integer;
+  v_order_id uuid; v_order_code text; v_line record; v_product record;
   v_subtotal numeric(10,2) := 0; v_delivery numeric(10,2) := 0; v_total numeric(10,2) := 0;
   v_phone_digits text; v_recent integer;
 begin
@@ -66,42 +83,57 @@ begin
     raise exception 'عدد الأصناف كبير جداً';
   end if;
 
-  -- Rate limit: max 5 orders / hour / phone number (blocks stock-exhaustion spam)
+  -- Secondary per-phone rate limit (IP rate limit enforced in /api/orders)
   select count(*) into v_recent from public.orders
    where regexp_replace(phone, '\D', '', 'g') = v_phone_digits and created_at > now() - interval '1 hour';
   if v_recent >= 5 then
     raise exception 'تم تجاوز الحد المسموح من الطلبات، حاول لاحقاً أو تواصل معنا مباشرة';
   end if;
 
-  for v_item in select * from jsonb_array_elements(p_items) loop
-    v_qty := (v_item->>'quantity')::integer;
-    if v_qty is null or v_qty <= 0 or v_qty > 1000 then raise exception 'الكمية غير صالحة'; end if;
+  -- Merge duplicate product_ids AND lock rows in deterministic UUID order (prevents overselling & deadlocks)
+  for v_line in
+    select (elem->>'product_id')::uuid as pid, sum((elem->>'quantity')::integer)::integer as qty
+    from jsonb_array_elements(p_items) elem
+    group by 1
+    order by 1
+  loop
+    if v_line.qty is null or v_line.qty <= 0 or v_line.qty > 1000 then
+      raise exception 'الكمية غير صالحة';
+    end if;
+
     select * into v_product from public.products
-     where id = (v_item->>'product_id')::uuid and is_active = true for update;
-    if not found then raise exception 'أحد الأصناف غير متوفر حالياً'; end if;
-    if v_product.stock < v_qty then
+     where id = v_line.pid and is_active = true for update;
+    if not found then
+      raise exception 'أحد الأصناف غير متوفر حالياً';
+    end if;
+    if v_product.stock < v_line.qty then
       raise exception 'الكمية المطلوبة من "%" تتجاوز المخزون المتوفر (%)', v_product.name, v_product.stock;
     end if;
-    v_subtotal := v_subtotal + (v_product.price * v_qty);
+    v_subtotal := v_subtotal + (v_product.price * v_line.qty);
   end loop;
 
-  if v_subtotal < 50 then raise exception 'الحد الأدنى لإتمام الطلب هو 50 شيكل'; end if;
+  if v_subtotal < 50 then
+    raise exception 'الحد الأدنى لإتمام الطلب هو 50 شيكل';
+  end if;
 
   v_delivery := case when v_subtotal >= 200 then 0 else 20 end;
   v_total := v_subtotal + v_delivery;
-  -- 8 hex chars (was 4) -> collision-safe order codes
   v_order_code := 'ORD-' || to_char(now(),'YYMMDD') || '-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,8));
 
   insert into public.orders (order_code, customer_name, phone, city, notes, status, subtotal, delivery_fee, total)
   values (v_order_code, trim(p_customer_name), trim(p_phone), trim(p_city), coalesce(trim(p_notes),''), 'pending', v_subtotal, v_delivery, v_total)
   returning id into v_order_id;
 
-  for v_item in select * from jsonb_array_elements(p_items) loop
-    v_qty := (v_item->>'quantity')::integer;
-    select * into v_product from public.products where id = (v_item->>'product_id')::uuid;
-    update public.products set stock = stock - v_qty, updated_at = now() where id = v_product.id;
+  for v_line in
+    select (elem->>'product_id')::uuid as pid, sum((elem->>'quantity')::integer)::integer as qty
+    from jsonb_array_elements(p_items) elem
+    group by 1
+    order by 1
+  loop
+    select * into v_product from public.products where id = v_line.pid;
+    update public.products set stock = stock - v_line.qty, updated_at = now() where id = v_product.id;
     insert into public.order_items (order_id, product_id, product_name, unit_price, quantity)
-    values (v_order_id, v_product.id, v_product.name, v_product.price, v_qty);
+    values (v_order_id, v_product.id, v_product.name, v_product.price, v_line.qty);
   end loop;
 
   return jsonb_build_object('order_id', v_order_id, 'order_code', v_order_code,
@@ -109,7 +141,7 @@ begin
 end;
 $$;
 
--- 5) start_chat_session — validation + rate limit (max 5 new chats / hour / phone)
+-- 6) start_chat_session — service_role ONLY (invoked via /api/chat/start with IP rate limit)
 create or replace function public.start_chat_session(
   p_first_name text, p_last_name text, p_phone text, p_topic text default 'استفسار عام'
 ) returns jsonb
@@ -143,7 +175,7 @@ begin
 end;
 $$;
 
--- 6) send_customer_message — length limit + flood control (max 20 msgs / minute / session)
+-- 7) send_customer_message — token-verified + length limit + 20 msgs/min flood control
 create or replace function public.send_customer_message(
   p_session_id uuid, p_access_token uuid, p_body text
 ) returns jsonb
@@ -172,17 +204,18 @@ begin
 end;
 $$;
 
--- 7) Lock down function privileges: Postgres grants EXECUTE to PUBLIC by default.
-revoke execute on function public.create_order_atomic(text,text,text,text,jsonb) from public;
-revoke execute on function public.start_chat_session(text,text,text,text) from public;
+-- 8) Strict function execute privileges:
+--    - create_order_atomic & start_chat_session -> service_role ONLY (no direct anon bypass!)
+--    - get_customer_chat & send_customer_message -> anon/authenticated (guarded by 122-bit access_token)
+--    - update_order_status_atomic -> service_role ONLY
+revoke execute on function public.create_order_atomic(text,text,text,text,jsonb) from public, anon, authenticated;
+revoke execute on function public.start_chat_session(text,text,text,text) from public, anon, authenticated;
 revoke execute on function public.get_customer_chat(uuid,uuid) from public;
 revoke execute on function public.send_customer_message(uuid,uuid,text) from public;
-revoke execute on function public.update_order_status_atomic(uuid,text) from public, anon;
+revoke execute on function public.update_order_status_atomic(uuid,text) from public, anon, authenticated;
 
-grant execute on function public.create_order_atomic(text,text,text,text,jsonb) to anon, authenticated;
-grant execute on function public.start_chat_session(text,text,text,text) to anon, authenticated;
+grant execute on function public.create_order_atomic(text,text,text,text,jsonb) to service_role;
+grant execute on function public.start_chat_session(text,text,text,text) to service_role;
 grant execute on function public.get_customer_chat(uuid,uuid) to anon, authenticated;
 grant execute on function public.send_customer_message(uuid,uuid,text) to anon, authenticated;
-grant execute on function public.update_order_status_atomic(uuid,text) to authenticated, service_role;
--- 8) Optional housekeeping: purge old login attempts (run via Supabase Cron / pg_cron if enabled)
--- delete from public.admin_login_attempts where created_at < now() - interval '7 days';
+grant execute on function public.update_order_status_atomic(uuid,text) to service_role;

@@ -4,15 +4,26 @@ initOpenNextCloudflareForDev();
 
 const isDev = process.env.NODE_ENV !== 'production';
 
-// Content-Security-Policy. 'unsafe-inline' is required by Next.js inline hydration scripts
-// (no nonce set up); everything else is locked to this origin + Supabase + Google Fonts.
+// Lock CSP to the exact configured Supabase project host when available
+let supabaseHttp = 'https://*.supabase.co';
+let supabaseWs = 'wss://*.supabase.co';
+try {
+  if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+    const u = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
+    supabaseHttp = u.origin;
+    supabaseWs = `wss://${u.host}`;
+  }
+} catch {
+  // fallback to wildcard
+}
+
 const csp = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data: blob: https://*.supabase.co",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  `img-src 'self' data: blob: ${supabaseHttp}`,
+  `connect-src 'self' ${supabaseHttp} ${supabaseWs}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -48,7 +59,6 @@ const nextConfig = {
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },
-      // Admin area & admin APIs must never be cached by browsers/proxies/CDN
       { source: '/portal/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
       { source: '/api/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
     ];

@@ -1,10 +1,20 @@
 import { NextResponse } from 'next/server';
 import { getAuthenticatedAdmin } from '@/lib/admin-auth';
+import { assertSameOrigin, getAllowedSupabaseOrigin, isUuid } from '@/lib/security';
 import { createAdminSupabase } from '@/lib/supabase/admin';
 
 const CATEGORIES = ['tools', 'seeds', 'fertilizers', 'pesticides'];
 
-// Allow-list + validate: never pass the raw request body to the database.
+function isAllowedImageUrl(u: string): boolean {
+  if (u.length > 500) return false;
+  if (u.startsWith('/images/') && !u.includes('..')) return true;
+  const supaOrigin = getAllowedSupabaseOrigin();
+  if (supaOrigin) {
+    return u.startsWith(`${supaOrigin}/storage/v1/object/public/product-images/`);
+  }
+  return /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\/v1\/object\/public\/product-images\//i.test(u);
+}
+
 function sanitizeProduct(input: Record<string, unknown>, partial: boolean): { data?: Record<string, unknown>; error?: string } {
   const out: Record<string, unknown> = {};
   const str = (k: string, max: number) => {
@@ -16,7 +26,7 @@ function sanitizeProduct(input: Record<string, unknown>, partial: boolean): { da
     str('sku', 50); str('name', 200); str('unit', 50); str('description', 3000); str('safety_note', 2000);
     if (input.image_url !== undefined) {
       const u = String(input.image_url);
-      if (u.length > 500 || !(u.startsWith('/images/') || /^https:\/\/[a-z0-9-]+\.supabase\.co\/storage\//i.test(u))) {
+      if (!isAllowedImageUrl(u)) {
         throw new Error('رابط الصورة غير مسموح');
       }
       out.image_url = u;
@@ -42,6 +52,9 @@ function sanitizeProduct(input: Record<string, unknown>, partial: boolean): { da
   if (!partial && (!out.sku || !out.name || !out.category || out.price === undefined)) {
     return { error: 'الحقول الأساسية مطلوبة (sku, name, category, price)' };
   }
+  if (partial && Object.keys(out).length === 0) {
+    return { error: 'لا توجد بيانات للتحديث' };
+  }
   return { data: out };
 }
 
@@ -56,6 +69,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!assertSameOrigin(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const admin = await getAuthenticatedAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
@@ -69,11 +83,12 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  if (!assertSameOrigin(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const admin = await getAuthenticatedAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { id, ...updates } = await request.json();
-  if (!id || typeof id !== 'string') return NextResponse.json({ error: 'Missing id' }, { status: 400 });
+  if (!isUuid(id)) return NextResponse.json({ error: 'معرّف الصنف غير صالح' }, { status: 400 });
   const clean = sanitizeProduct(updates ?? {}, true);
   if (clean.error) return NextResponse.json({ error: clean.error }, { status: 400 });
 
@@ -89,12 +104,13 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!assertSameOrigin(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const admin = await getAuthenticatedAdmin();
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const { searchParams } = new URL(request.url);
   const id = searchParams.get('id');
-  if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 });
+  if (!isUuid(id)) return NextResponse.json({ error: 'معرّف الصنف غير صالح' }, { status: 400 });
 
   const supabase = createAdminSupabase();
   const { error } = await supabase.from('products').delete().eq('id', id);

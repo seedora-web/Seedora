@@ -99,14 +99,18 @@ export default function ContactChatClient() {
 
     setLoadingGate(true);
     try {
-      const supabase = createClient();
-      const { data, error } = await supabase.rpc('start_chat_session', {
-        p_first_name: firstName.trim(),
-        p_last_name: lastName.trim(),
-        p_phone: phone.trim(),
-        p_topic: topic,
+      const res = await fetch('/api/chat/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          first_name: firstName.trim(),
+          last_name: lastName.trim(),
+          phone: phone.trim(),
+          topic,
+        }),
       });
-      if (error) throw error;
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'تعذر بدء الدردشة');
 
       const nextSession = data as StoredSession;
       setSession(nextSession);

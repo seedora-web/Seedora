@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabase } from '@/lib/supabase/server';
+import { createAdminSupabase } from '@/lib/supabase/admin';
+import { checkIpRateLimit, getClientIp, isUuid } from '@/lib/security';
 import { sendOrderTelegramNotification } from '@/lib/telegram';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_ITEMS = 50;
 const MAX_QTY = 1000;
 
@@ -34,14 +34,24 @@ export async function POST(request: Request) {
     for (const it of rawItems as Array<Record<string, unknown>>) {
       const id = typeof it?.product_id === 'string' ? it.product_id : '';
       const qty = Number(it?.quantity);
-      if (!UUID_RE.test(id) || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
+      if (!isUuid(id) || !Number.isInteger(qty) || qty < 1 || qty > MAX_QTY) {
         return NextResponse.json({ error: 'بيانات الأصناف غير صالحة' }, { status: 400 });
       }
-      merged.set(id, (merged.get(id) ?? 0) + qty);
+      const nextQty = (merged.get(id) ?? 0) + qty;
+      if (nextQty > MAX_QTY) {
+        return NextResponse.json({ error: 'الكمية المطلوبة تتجاوز الحد المسموح' }, { status: 400 });
+      }
+      merged.set(id, nextQty);
     }
     const items = [...merged.entries()].map(([product_id, quantity]) => ({ product_id, quantity }));
 
-    const supabase = await createServerSupabase();
+    const supabase = createAdminSupabase();
+    const ip = getClientIp(request);
+    const limit = await checkIpRateLimit(supabase, 'orders', ip, 5, 60);
+    if (!limit.allowed) {
+      return NextResponse.json({ error: limit.error }, { status: limit.status });
+    }
+
     const { data, error } = await supabase.rpc('create_order_atomic', {
       p_customer_name: customerName,
       p_phone: phone,
@@ -51,12 +61,11 @@ export async function POST(request: Request) {
     });
 
     if (error) {
-      // 'P0001' = our own RAISE EXCEPTION (safe, user-facing Arabic text). Anything else stays generic.
       const safe = error.code === 'P0001' ? error.message : 'تعذر إتمام الطلب، حاول مرة أخرى';
       return NextResponse.json({ error: safe }, { status: 400 });
     }
 
-    // Names/prices for the Telegram message come from the DB, not from the browser.
+    // Names/prices for the Telegram message come strictly from the DB
     const { data: prods } = await supabase
       .from('products')
       .select('id, name, price')
