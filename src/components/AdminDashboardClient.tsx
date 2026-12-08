@@ -90,9 +90,10 @@ export default function AdminDashboardClient({
     setTimeout(() => setToast((prev) => (prev === msg ? null : prev)), 3000);
   };
 
-  // Live background sync from protected server API routes (every 6 seconds)
+  // Smart background sync every 30 seconds (paused automatically when tab is hidden)
   useEffect(() => {
     const syncData = async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       try {
         const [ordRes, chatRes] = await Promise.all([
           fetch('/api/portal/orders', { cache: 'no-store' }),
@@ -110,7 +111,7 @@ export default function AdminDashboardClient({
           const d = await chatRes.json();
           if (d.chats) setChats(d.chats as ChatSession[]);
         }
-        if (selectedChatId) {
+        if (tab === 'chats' && selectedChatId) {
           const msgRes = await fetch(`/api/portal/chats?session_id=${selectedChatId}`, { cache: 'no-store' });
           if (msgRes.ok) {
             const d = await msgRes.json();
@@ -122,9 +123,9 @@ export default function AdminDashboardClient({
       }
     };
 
-    const timer = setInterval(syncData, 6000);
+    const timer = setInterval(syncData, 30000);
     return () => clearInterval(timer);
-  }, [selectedChatId, router, secretSlug]);
+  }, [tab, selectedChatId, router, secretSlug]);
 
   // Load thread when selecting a chat session
   useEffect(() => {

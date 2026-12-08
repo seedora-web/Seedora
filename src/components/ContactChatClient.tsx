@@ -70,7 +70,7 @@ export default function ContactChatClient() {
       })
       .subscribe();
 
-    const interval = setInterval(fetchMessages, 12000);
+    const interval = setInterval(() => { if (!document.hidden) fetchMessages(); }, 30000);
 
     return () => {
       clearInterval(interval);
