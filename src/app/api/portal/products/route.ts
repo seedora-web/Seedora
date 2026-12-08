@@ -26,9 +26,7 @@ function sanitizeProduct(input: Record<string, unknown>, partial: boolean): { da
     str('sku', 50); str('name', 200); str('unit', 50); str('description', 3000); str('safety_note', 2000);
     if (input.image_url !== undefined) {
       const u = String(input.image_url);
-      if (!isAllowedImageUrl(u)) {
-        throw new Error('رابط الصورة غير مسموح');
-      }
+      if (!isAllowedImageUrl(u)) throw new Error('رابط الصورة غير مسموح');
       out.image_url = u;
     }
     if (input.category !== undefined) {
@@ -46,6 +44,12 @@ function sanitizeProduct(input: Record<string, unknown>, partial: boolean): { da
       out.stock = n;
     }
     if (input.is_active !== undefined) out.is_active = Boolean(input.is_active);
+    if (input.is_pinned !== undefined) out.is_pinned = Boolean(input.is_pinned);
+    if (input.pin_order !== undefined) {
+      const n = Number(input.pin_order);
+      if (!Number.isInteger(n) || n < 0 || n > 100_000) throw new Error('ترتيب غير صالح');
+      out.pin_order = n;
+    }
   } catch (e) {
     return { error: e instanceof Error ? e.message : 'بيانات غير صالحة' };
   }
@@ -63,7 +67,12 @@ export async function GET() {
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const supabase = createAdminSupabase();
-  const { data, error } = await supabase.from('products').select('*').order('created_at', { ascending: false });
+  const { data, error } = await supabase
+    .from('products')
+    .select('*')
+    .order('is_pinned', { ascending: false })
+    .order('pin_order', { ascending: true })
+    .order('created_at', { ascending: false });
   if (error) return NextResponse.json({ error: 'خطأ في الخادم' }, { status: 500 });
   return NextResponse.json({ products: data });
 }
@@ -101,6 +110,31 @@ export async function PATCH(request: Request) {
     .single();
   if (error) return NextResponse.json({ error: 'تعذر تحديث الصنف' }, { status: 400 });
   return NextResponse.json({ product: data });
+}
+
+// Reorder pinned products via drag-and-drop
+export async function PUT(request: Request) {
+  if (!assertSameOrigin(request)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const admin = await getAuthenticatedAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const body = (await request.json()) as { ordered_ids?: unknown };
+  const ids = Array.isArray(body.ordered_ids) ? body.ordered_ids : [];
+  if (ids.length === 0 || ids.length > 200 || !ids.every((id) => isUuid(id))) {
+    return NextResponse.json({ error: 'قائمة الترتيب غير صالحة' }, { status: 400 });
+  }
+
+  const supabase = createAdminSupabase();
+  const now = new Date().toISOString();
+  await Promise.all(
+    (ids as string[]).map((id, idx) =>
+      supabase
+        .from('products')
+        .update({ is_pinned: true, pin_order: idx, updated_at: now })
+        .eq('id', id)
+    )
+  );
+  return NextResponse.json({ ok: true });
 }
 
 export async function DELETE(request: Request) {

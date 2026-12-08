@@ -30,6 +30,24 @@ grant all privileges on all tables in schema public to service_role;
 grant all privileges on all sequences in schema public to service_role;
 grant select on public.products to anon, authenticated;
 
+
+-- 2B) Regional Delivery & Pinned Products columns
+alter table public.orders
+  add column if not exists region text not null default 'west_bank'
+  check (region in ('west_bank', 'jerusalem', 'interior'));
+
+alter table public.products
+  add column if not exists is_pinned boolean not null default false;
+
+alter table public.products
+  add column if not exists pin_order integer not null default 0;
+
+create index if not exists idx_products_pinned_order
+  on public.products(is_pinned desc, pin_order asc, created_at desc);
+
+-- Drop legacy 5-argument signature so the new 6-argument (with p_region) is unambiguous
+drop function if exists public.create_order_atomic(text, text, text, text, jsonb);
+
 -- 3) Stop publishing PII tables to Realtime (only Realtime Broadcast is used)
 do $$
 begin
@@ -58,7 +76,7 @@ alter table public.chat_messages add constraint chat_messages_len_chk check (cha
 
 -- 5) create_order_atomic — service_role ONLY, merges duplicate product_ids, deadlock-safe row locking
 create or replace function public.create_order_atomic(
-  p_customer_name text, p_phone text, p_city text, p_notes text, p_items jsonb
+  p_customer_name text, p_phone text, p_region text, p_city text, p_notes text, p_items jsonb
 ) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare
@@ -116,12 +134,21 @@ begin
     raise exception 'الحد الأدنى لإتمام الطلب هو 50 شيكل';
   end if;
 
-  v_delivery := case when v_subtotal >= 200 then 0 else 20 end;
+  if p_region = 'west_bank' then
+    v_delivery := 20;
+  elsif p_region = 'jerusalem' then
+    v_delivery := 30;
+  elsif p_region = 'interior' then
+    v_delivery := 70;
+  else
+    raise exception 'يرجى اختيار منطقة التوصيل بشكل صحيح';
+  end if;
+
   v_total := v_subtotal + v_delivery;
   v_order_code := 'ORD-' || to_char(now(),'YYMMDD') || '-' || upper(substr(replace(gen_random_uuid()::text,'-',''),1,8));
 
-  insert into public.orders (order_code, customer_name, phone, city, notes, status, subtotal, delivery_fee, total)
-  values (v_order_code, trim(p_customer_name), trim(p_phone), trim(p_city), coalesce(trim(p_notes),''), 'pending', v_subtotal, v_delivery, v_total)
+  insert into public.orders (order_code, customer_name, phone, region, city, notes, status, subtotal, delivery_fee, total)
+  values (v_order_code, trim(p_customer_name), trim(p_phone), p_region, trim(p_city), coalesce(trim(p_notes),''), 'pending', v_subtotal, v_delivery, v_total)
   returning id into v_order_id;
 
   for v_line in
@@ -208,13 +235,13 @@ $$;
 --    - create_order_atomic & start_chat_session -> service_role ONLY (no direct anon bypass!)
 --    - get_customer_chat & send_customer_message -> anon/authenticated (guarded by 122-bit access_token)
 --    - update_order_status_atomic -> service_role ONLY
-revoke execute on function public.create_order_atomic(text,text,text,text,jsonb) from public, anon, authenticated;
+revoke execute on function public.create_order_atomic(text,text,text,text,text,jsonb) from public, anon, authenticated;
 revoke execute on function public.start_chat_session(text,text,text,text) from public, anon, authenticated;
 revoke execute on function public.get_customer_chat(uuid,uuid) from public;
 revoke execute on function public.send_customer_message(uuid,uuid,text) from public;
 revoke execute on function public.update_order_status_atomic(uuid,text) from public, anon, authenticated;
 
-grant execute on function public.create_order_atomic(text,text,text,text,jsonb) to service_role;
+grant execute on function public.create_order_atomic(text,text,text,text,text,jsonb) to service_role;
 grant execute on function public.start_chat_session(text,text,text,text) to service_role;
 grant execute on function public.get_customer_chat(uuid,uuid) to anon, authenticated;
 grant execute on function public.send_customer_message(uuid,uuid,text) to anon, authenticated;

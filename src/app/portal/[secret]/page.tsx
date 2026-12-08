@@ -30,7 +30,7 @@ export default async function SecretPortalPage({
 
   const supabase = createAdminSupabase();
   const [{ data: products }, { data: orders }, { data: chats }] = await Promise.all([
-    supabase.from('products').select('*').order('created_at', { ascending: false }),
+    supabase.from('products').select('*').order('is_pinned', { ascending: false }).order('pin_order', { ascending: true }).order('created_at', { ascending: false }),
     supabase.from('orders').select('*, order_items(*)').order('created_at', { ascending: false }),
     supabase.from('chat_sessions').select('*').order('last_message_at', { ascending: false }),
   ]);

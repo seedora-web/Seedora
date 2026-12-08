@@ -3,12 +3,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   BarChart3,
+  GripVertical,
   LogOut,
   MessageSquare,
   Package,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   Send,
   ShoppingCart,
@@ -24,6 +29,7 @@ import {
   formatPrice,
   getCategoryLabel,
   getDefaultCategoryImage,
+  getRegionLabel,
 } from '@/lib/constants';
 import { createClient } from '@/lib/supabase/client';
 import type { ChatMessage, ChatSession, Order, OrderStatus, Product, ProductCategory } from '@/types/database';
@@ -67,6 +73,8 @@ export default function AdminDashboardClient({
   const [savingProd, setSavingProd] = useState(false);
 
   const [prodCatFilter, setProdCatFilter] = useState<'all' | ProductCategory>('all');
+  const [draggedPinId, setDraggedPinId] = useState<string | null>(null);
+  const [dragOverPinId, setDragOverPinId] = useState<string | null>(null);
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [orderStatusFilter, setOrderStatusFilter] = useState<'all' | OrderStatus>('all');
 
@@ -251,6 +259,75 @@ export default function AdminDashboardClient({
       setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, is_active: next } : x)));
       notify(next ? 'تم عرض الصنف بالمتجر' : 'تم إخفاء الصنف');
     }
+  };
+
+
+  const pinnedProducts = useMemo(
+    () =>
+      products
+        .filter((p) => p.is_pinned)
+        .sort((a, b) => (a.pin_order ?? 0) - (b.pin_order ?? 0)),
+    [products]
+  );
+
+  const togglePin = async (p: Product) => {
+    const nextPinned = !p.is_pinned;
+    const nextOrder = nextPinned ? pinnedProducts.length : 0;
+    const res = await fetch('/api/portal/products', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: p.id, is_pinned: nextPinned, pin_order: nextOrder }),
+    });
+    if (res.ok) {
+      setProducts((prev) =>
+        prev.map((x) => (x.id === p.id ? { ...x, is_pinned: nextPinned, pin_order: nextOrder } : x))
+      );
+      notify(nextPinned ? `تم تثبيت "${p.name}" في أعلى المتجر` : `تم إلغاء تثبيت "${p.name}"`);
+    }
+  };
+
+  const persistPinnedOrder = async (ordered: Product[]) => {
+    const orderMap = new Map(ordered.map((p, idx) => [p.id, idx]));
+    setProducts((prev) =>
+      prev.map((p) => (orderMap.has(p.id) ? { ...p, is_pinned: true, pin_order: orderMap.get(p.id)! } : p))
+    );
+    const res = await fetch('/api/portal/products', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: ordered.map((p) => p.id) }),
+    });
+    if (res.ok) {
+      notify('تم حفظ ترتيب الأصناف المثبتة');
+    } else {
+      notify('تعذر حفظ الترتيب');
+    }
+  };
+
+  const handlePinDrop = async (targetId: string) => {
+    if (!draggedPinId || draggedPinId === targetId) {
+      setDraggedPinId(null);
+      setDragOverPinId(null);
+      return;
+    }
+    const list = [...pinnedProducts];
+    const fromIdx = list.findIndex((p) => p.id === draggedPinId);
+    const toIdx = list.findIndex((p) => p.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
+    const [moved] = list.splice(fromIdx, 1);
+    list.splice(toIdx, 0, moved);
+    setDraggedPinId(null);
+    setDragOverPinId(null);
+    await persistPinnedOrder(list);
+  };
+
+  const movePinnedByOffset = async (id: string, delta: -1 | 1) => {
+    const list = [...pinnedProducts];
+    const idx = list.findIndex((p) => p.id === id);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= list.length) return;
+    const [moved] = list.splice(idx, 1);
+    list.splice(nextIdx, 0, moved);
+    await persistPinnedOrder(list);
   };
 
   const deleteProduct = async (id: string) => {
@@ -463,6 +540,87 @@ export default function AdminDashboardClient({
               </button>
             </div>
 
+            {/* PINNED PRODUCTS DRAG & DROP BOARD */}
+            {pinnedProducts.length > 0 && (
+              <div className="p-3.5 sm:p-4 bg-amber-50/70 border-b border-amber-200 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Pin className="w-4 h-4 text-amber-700" />
+                    <h3 className="font-extrabold text-xs sm:text-sm text-seedora-950">
+                      الأصناف المثبتة في الأعلى ({pinnedProducts.length}) — اسحب البطاقات لترتيب ظهورها
+                    </h3>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {pinnedProducts.map((p, idx) => (
+                    <div
+                      key={p.id}
+                      draggable
+                      onDragStart={() => setDraggedPinId(p.id)}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverPinId !== p.id) setDragOverPinId(p.id);
+                      }}
+                      onDragLeave={() => setDragOverPinId((prev) => (prev === p.id ? null : prev))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        handlePinDrop(p.id);
+                      }}
+                      onDragEnd={() => {
+                        setDraggedPinId(null);
+                        setDragOverPinId(null);
+                      }}
+                      className={`flex items-center gap-2.5 p-2.5 rounded-xl bg-white border-2 cursor-grab active:cursor-grabbing transition-all select-none ${
+                        dragOverPinId === p.id
+                          ? 'border-seedora-900 scale-[1.02] shadow-md'
+                          : draggedPinId === p.id
+                          ? 'opacity-50 border-amber-400'
+                          : 'border-amber-200 hover:border-seedora-900/40'
+                      }`}
+                    >
+                      <GripVertical className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span className="w-6 h-6 rounded-full bg-seedora-900 text-seedora-cream text-xs font-extrabold flex items-center justify-center shrink-0">
+                        {idx + 1}
+                      </span>
+                      <img src={p.image_url} alt={p.name} className="w-10 h-10 rounded-lg object-cover border shrink-0" />
+                      <div className="flex-1 min-w-0">
+                        <div className="font-bold text-xs text-seedora-950 truncate">{p.name}</div>
+                        <div className="text-[11px] text-seedora-800 font-semibold">{formatPrice(p.price)}</div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => movePinnedByOffset(p.id, -1)}
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-30"
+                          title="تحريك للأعلى"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === pinnedProducts.length - 1}
+                          onClick={() => movePinnedByOffset(p.id, 1)}
+                          className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 disabled:opacity-30"
+                          title="تحريك للأسفل"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => togglePin(p)}
+                          className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700"
+                          title="إلغاء التثبيت"
+                        >
+                          <PinOff className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* MOBILE INVENTORY CARDS */}
             <div className="md:hidden divide-y divide-slate-100">
               {visibleProducts.map((p) => (
@@ -499,6 +657,14 @@ export default function AdminDashboardClient({
                       <button type="button" onClick={() => updateStock(p, p.stock + 1)} className="w-8 h-8 rounded-lg bg-white font-bold shadow-sm">+</button>
                     </div>
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => togglePin(p)}
+                        className={`p-2 rounded-xl ${p.is_pinned ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600'}`}
+                        title={p.is_pinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'}
+                      >
+                        {p.is_pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                      </button>
                       <button type="button" onClick={() => openEditProduct(p)} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1">
                         <Pencil className="w-3.5 h-3.5" /> تعديل
                       </button>
@@ -564,6 +730,14 @@ export default function AdminDashboardClient({
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => togglePin(p)}
+                            className={`p-2 rounded-lg ${p.is_pinned ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-slate-100 hover:bg-amber-50 text-slate-600'}`}
+                            title={p.is_pinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'}
+                          >
+                            {p.is_pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                          </button>
                           <button type="button" onClick={() => openEditProduct(p)} className="p-2 rounded-lg bg-slate-100 hover:bg-seedora-100">
                             <Pencil className="w-4 h-4" />
                           </button>
@@ -632,7 +806,7 @@ export default function AdminDashboardClient({
                   </div>
                   <div className="text-xs bg-seedora-50 p-3 rounded-xl space-y-1">
                     <div><strong>العميل:</strong> {o.customer_name} • <span dir="ltr">{o.phone}</span></div>
-                    <div><strong>العنوان:</strong> {o.city}</div>
+                    <div><strong>المنطقة:</strong> {getRegionLabel(o.region)} — <strong>العنوان:</strong> {o.city}</div>
                     {o.notes && <div><strong>ملاحظات:</strong> {o.notes}</div>}
                   </div>
                   <div className="space-y-1 text-xs">

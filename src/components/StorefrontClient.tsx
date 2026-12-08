@@ -4,9 +4,11 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
+  FileDown,
   LayoutGrid,
   Leaf,
   MessageCircle,
+  Pin,
   PlusCircle,
   Search,
   ShieldAlert,
@@ -19,8 +21,8 @@ import {
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
-import { CATEGORIES, formatPrice, getCategoryLabel } from '@/lib/constants';
-import type { CartItem, Product, ProductCategory } from '@/types/database';
+import { CATEGORIES, DELIVERY_REGIONS, formatDateTime, formatPrice, getCategoryLabel, getRegionFee, getRegionLabel } from '@/lib/constants';
+import type { CartItem, DeliveryRegion, Product, ProductCategory } from '@/types/database';
 
 interface StorefrontClientProps {
   initialProducts: Product[];
@@ -49,11 +51,24 @@ export default function StorefrontClient({ initialProducts, configError }: Store
 
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
+  const [region, setRegion] = useState<DeliveryRegion>('west_bank');
   const [city, setCity] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
-  const [createdOrder, setCreatedOrder] = useState<{ order_code: string; total: number } | null>(null);
+  const [createdOrder, setCreatedOrder] = useState<{
+    order_code: string;
+    customer_name: string;
+    phone: string;
+    region_label: string;
+    city: string;
+    notes: string;
+    subtotal: number;
+    delivery_fee: number;
+    total: number;
+    created_at: string;
+    items: { name: string; quantity: number; price: number }[];
+  } | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -65,7 +80,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
   const subtotal = useMemo(() => cart.reduce((s, i) => s + i.product.price * i.quantity, 0), [cart]);
   const belowMinOrder = subtotal < MIN_ORDER_AMOUNT;
   const remainingForMin = Math.max(0, MIN_ORDER_AMOUNT - subtotal);
-  const deliveryFee = subtotal >= 200 || subtotal === 0 ? 0 : 20;
+  const deliveryFee = subtotal === 0 ? 0 : getRegionFee(region);
   const total = subtotal + deliveryFee;
 
   const filteredProducts = useMemo(() => {
@@ -83,6 +98,16 @@ export default function StorefrontClient({ initialProducts, configError }: Store
     if (sort === 'price-asc') list = [...list].sort((a, b) => a.price - b.price);
     else if (sort === 'price-desc') list = [...list].sort((a, b) => b.price - a.price);
     else if (sort === 'stock-desc') list = [...list].sort((a, b) => b.stock - a.stock);
+    else {
+      list = [...list].sort((a, b) => {
+        const pinDiff = Number(Boolean(b.is_pinned)) - Number(Boolean(a.is_pinned));
+        if (pinDiff !== 0) return pinDiff;
+        if (a.is_pinned && b.is_pinned) {
+          return (a.pin_order ?? 0) - (b.pin_order ?? 0);
+        }
+        return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+      });
+    }
     return list;
   }, [products, category, search, sort]);
 
@@ -151,6 +176,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
         body: JSON.stringify({
           customer_name: customerName.trim(),
           phone: phone.trim(),
+          region,
           city: city.trim(),
           notes: notes.trim(),
           items: itemsPayload,
@@ -168,8 +194,19 @@ export default function StorefrontClient({ initialProducts, configError }: Store
         })
       );
       setCreatedOrder({
-        order_code: data.order_code,
+        order_code: String(data.order_code),
+        customer_name: String(data.customer_name || customerName.trim()),
+        phone: String(data.phone || phone.trim()),
+        region_label: String(data.region_label || getRegionLabel(region)),
+        city: String(data.city || city.trim()),
+        notes: String(data.notes || notes.trim()),
+        subtotal: Number(data.subtotal),
+        delivery_fee: Number(data.delivery_fee),
         total: Number(data.total),
+        created_at: String(data.created_at || new Date().toISOString()),
+        items: Array.isArray(data.items)
+          ? data.items
+          : cart.map((c) => ({ name: c.product.name, quantity: c.quantity, price: c.product.price })),
       });
       setCart([]);
       setCartStep('success');
@@ -179,6 +216,99 @@ export default function StorefrontClient({ initialProducts, configError }: Store
     } finally {
       setSubmitting(false);
     }
+  };
+
+
+  const handleSaveInvoicePdf = () => {
+    if (!createdOrder) return;
+    const esc = (s: string) =>
+      String(s || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+    const rows = createdOrder.items
+      .map(
+        (it, i) => `
+        <tr>
+          <td>${i + 1}</td>
+          <td>${esc(it.name)}</td>
+          <td>${it.quantity}</td>
+          <td>${Number(it.price).toLocaleString('en-US')} ₪</td>
+          <td><strong>${Number(it.price * it.quantity).toLocaleString('en-US')} ₪</strong></td>
+        </tr>`
+      )
+      .join('');
+    const origin = window.location.origin;
+    const html = `<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>فاتورة Seedora - ${esc(createdOrder.order_code)}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    @page { size: A4; margin: 16mm; }
+    body { font-family: 'Cairo', sans-serif; color: #0f241b; margin: 0; padding: 24px; background: #fff; }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 3px solid #034f33; padding-bottom: 16px; margin-bottom: 20px; }
+    .logo-box { background: #034f33; padding: 10px 18px; border-radius: 12px; }
+    .logo-box img { height: 42px; display: block; }
+    .title h1 { margin: 0; font-size: 22px; color: #034f33; }
+    .title p { margin: 4px 0 0; font-size: 13px; color: #52665d; }
+    .meta { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #f3f9f6; border: 1px solid #d7e9df; border-radius: 12px; padding: 14px 18px; margin-bottom: 22px; font-size: 13px; }
+    .meta div strong { color: #034f33; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
+    th { background: #034f33; color: #fae5be; padding: 10px 12px; text-align: right; }
+    td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; }
+    .totals { max-width: 300px; margin-right: auto; background: #fdf7eb; border: 1px solid #f0cf92; border-radius: 12px; padding: 14px 18px; font-size: 14px; }
+    .totals .row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+    .totals .grand { border-top: 2px solid #034f33; padding-top: 8px; margin-top: 8px; font-size: 17px; font-weight: 800; color: #034f33; }
+    .footer { margin-top: 30px; text-align: center; font-size: 12px; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 12px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="logo-box"><img src="${origin}/seedora-logo.png" alt="Seedora" /></div>
+    <div class="title">
+      <h1>فاتورة طلب شراء</h1>
+      <p>رقم الفاتورة: <strong>${esc(createdOrder.order_code)}</strong></p>
+      <p>التاريخ: ${esc(formatDateTime(createdOrder.created_at))}</p>
+    </div>
+  </div>
+  <div class="meta">
+    <div><strong>اسم العميل:</strong> ${esc(createdOrder.customer_name)}</div>
+    <div><strong>رقم الهاتف:</strong> <span dir="ltr">${esc(createdOrder.phone)}</span></div>
+    <div><strong>منطقة التوصيل:</strong> ${esc(createdOrder.region_label)}</div>
+    <div><strong>المدينة والعنوان:</strong> ${esc(createdOrder.city)}</div>
+    ${createdOrder.notes ? `<div style="grid-column: span 2;"><strong>ملاحظات:</strong> ${esc(createdOrder.notes)}</div>` : ''}
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th>#</th>
+        <th>الصنف</th>
+        <th>الكمية</th>
+        <th>سعر الوحدة</th>
+        <th>المجموع</th>
+      </tr>
+    </thead>
+    <tbody>${rows}</tbody>
+  </table>
+  <div class="totals">
+    <div class="row"><span>المجموع الفرعي:</span><span>${Number(createdOrder.subtotal).toLocaleString('en-US')} ₪</span></div>
+    <div class="row"><span>رسوم التوصيل (${esc(createdOrder.region_label)}):</span><span>${Number(createdOrder.delivery_fee).toLocaleString('en-US')} ₪</span></div>
+    <div class="row grand"><span>الإجمالي النهائي:</span><span>${Number(createdOrder.total).toLocaleString('en-US')} ₪</span></div>
+  </div>
+  <div class="footer">متجر Seedora للمستلزمات الزراعية — seedora-ps.com — واتساب: +972 59-841-0032</div>
+  <script>window.onload = function () { setTimeout(function () { window.print(); }, 350); };</script>
+</body>
+</html>`;
+    const win = window.open('', '_blank', 'width=850,height=900');
+    if (!win) {
+      notify('يرجى السماح بفتح النوافذ المنبثقة لحفظ الفاتورة كـ PDF');
+      return;
+    }
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
   };
 
   return (
@@ -323,6 +453,11 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                       <span className="absolute top-2 right-2 px-2 py-0.5 rounded-lg bg-seedora-950/80 text-seedora-cream text-[10px] sm:text-[11px] font-bold">
                         {getCategoryLabel(p.category)}
                       </span>
+                      {p.is_pinned && (
+                        <span className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-amber-400 text-seedora-950 text-[10px] font-extrabold flex items-center gap-0.5 shadow-sm">
+                          <Pin className="w-3 h-3" /> مميز
+                        </span>
+                      )}
                       {p.category === 'pesticides' && (
                         <span className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md bg-rose-700/90 text-white text-[10px] font-bold flex items-center gap-0.5">
                           <ShieldAlert className="w-3 h-3" /> أمان
@@ -460,23 +595,66 @@ export default function StorefrontClient({ initialProducts, configError }: Store
 
             <div className="flex-1 overflow-y-auto brand-scroll p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
               {cartStep === 'success' && createdOrder ? (
-                <div className="text-center py-10 space-y-4">
-                  <div className="w-16 h-16 mx-auto rounded-full bg-emerald-100 text-seedora-900 flex items-center justify-center">
-                    <CheckCircle2 className="w-9 h-9" />
+                <div className="py-2 space-y-4">
+                  <div className="text-center space-y-1.5">
+                    <div className="w-14 h-14 mx-auto rounded-full bg-emerald-100 text-seedora-900 flex items-center justify-center">
+                      <CheckCircle2 className="w-8 h-8" />
+                    </div>
+                    <h3 className="text-lg font-extrabold text-seedora-950">تم استلام طلبك بنجاح!</h3>
+                    <p className="text-xs text-slate-500">فاتورة طلبك جاهزة ويمكنك حفظها بصيغة PDF</p>
                   </div>
-                  <h3 className="text-xl font-extrabold text-seedora-950">تم استلام طلبك بنجاح!</h3>
-                  <p className="text-sm text-slate-600">
-                    رقم الطلب: <strong className="text-seedora-900">{createdOrder.order_code}</strong>
-                    <br />
-                    الإجمالي: <strong>{formatPrice(createdOrder.total)}</strong>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setCartOpen(false)}
-                    className="w-full py-3.5 rounded-xl bg-seedora-900 text-seedora-cream font-extrabold text-sm"
-                  >
-                    متابعة التسوق
-                  </button>
+
+                  {/* Branded Invoice Card */}
+                  <div className="rounded-2xl border border-seedora-900/20 bg-white overflow-hidden shadow-sm text-xs">
+                    <div className="bg-seedora-900 text-seedora-cream px-4 py-3 flex items-center justify-between">
+                      <span className="font-extrabold">فاتورة Seedora</span>
+                      <span className="font-mono font-bold" dir="ltr">{createdOrder.order_code}</span>
+                    </div>
+                    <div className="p-3.5 space-y-2.5">
+                      <div className="bg-seedora-50 rounded-xl p-2.5 space-y-1 border border-seedora-100">
+                        <div className="flex justify-between"><span className="text-slate-500">العميل:</span><strong>{createdOrder.customer_name}</strong></div>
+                        <div className="flex justify-between"><span className="text-slate-500">الهاتف:</span><strong dir="ltr">{createdOrder.phone}</strong></div>
+                        <div className="flex justify-between"><span className="text-slate-500">المنطقة:</span><strong>{createdOrder.region_label}</strong></div>
+                        <div className="flex justify-between"><span className="text-slate-500">العنوان:</span><strong>{createdOrder.city}</strong></div>
+                      </div>
+
+                      <div className="divide-y divide-slate-100">
+                        {createdOrder.items.map((it, idx) => (
+                          <div key={idx} className="py-1.5 flex justify-between gap-2">
+                            <span className="text-slate-700">{it.name} × {it.quantity}</span>
+                            <strong className="shrink-0">{formatPrice(it.price * it.quantity)}</strong>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="pt-2 border-t border-slate-200 space-y-1">
+                        <div className="flex justify-between text-slate-600"><span>المجموع الفرعي:</span><span>{formatPrice(createdOrder.subtotal)}</span></div>
+                        <div className="flex justify-between text-slate-600"><span>التوصيل ({createdOrder.region_label}):</span><span>{formatPrice(createdOrder.delivery_fee)}</span></div>
+                        <div className="flex justify-between text-sm font-extrabold text-seedora-950 pt-1 border-t border-slate-200">
+                          <span>الإجمالي النهائي:</span>
+                          <span>{formatPrice(createdOrder.total)}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={handleSaveInvoicePdf}
+                      className="w-full py-3.5 rounded-xl bg-seedora-900 hover:bg-seedora-800 text-seedora-cream font-extrabold text-sm flex items-center justify-center gap-2 shadow-sm"
+                    >
+                      <FileDown className="w-4 h-4" />
+                      <span>حفظ الفاتورة بصيغة PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCartOpen(false)}
+                      className="w-full py-3 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 font-bold text-sm"
+                    >
+                      متابعة التسوق
+                    </button>
+                  </div>
                 </div>
               ) : cart.length === 0 ? (
                 <div className="text-center py-16 space-y-3">
@@ -516,12 +694,28 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-slate-700 mb-1">المدينة والعنوان *</label>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">منطقة التوصيل *</label>
+                    <select
+                      required
+                      value={region}
+                      onChange={(e) => setRegion(e.target.value as DeliveryRegion)}
+                      className="w-full px-3.5 py-3 rounded-xl border border-slate-300 bg-white text-base sm:text-sm font-bold text-seedora-950 outline-none focus:border-seedora-900"
+                    >
+                      {DELIVERY_REGIONS.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.label} — رسوم التوصيل {r.fee} ₪
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">المدينة والعنوان التفصيلي *</label>
                     <input
                       type="text"
                       required
                       value={city}
                       onChange={(e) => setCity(e.target.value)}
+                      placeholder="مثال: الخليل - دوار المنارة"
                       className="w-full px-3.5 py-3 rounded-xl border border-slate-300 text-base sm:text-sm outline-none focus:border-seedora-900"
                     />
                   </div>
@@ -541,7 +735,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                   )}
                   <div className="bg-seedora-50 p-3.5 rounded-xl border border-seedora-100 text-sm space-y-1">
                     <div className="flex justify-between"><span>المجموع الفرعي:</span><span>{formatPrice(subtotal)}</span></div>
-                    <div className="flex justify-between"><span>التوصيل:</span><span>{deliveryFee === 0 ? 'مجاني' : formatPrice(deliveryFee)}</span></div>
+                    <div className="flex justify-between"><span>التوصيل ({getRegionLabel(region)}):</span><strong>{formatPrice(deliveryFee)}</strong></div>
                     <div className="flex justify-between font-extrabold text-seedora-950 pt-1 border-t border-seedora-100">
                       <span>الإجمالي:</span><span>{formatPrice(total)}</span>
                     </div>
@@ -577,7 +771,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                   ))}
                   <div className="pt-4 border-t border-slate-200 space-y-2 text-sm">
                     <div className="flex justify-between"><span>المجموع الفرعي</span><strong>{formatPrice(subtotal)}</strong></div>
-                    <div className="flex justify-between"><span>التوصيل</span><strong>{deliveryFee === 0 ? 'مجاني' : formatPrice(deliveryFee)}</strong></div>
+                    <div className="flex justify-between"><span>التوصيل ({getRegionLabel(region)})</span><strong>{formatPrice(deliveryFee)}</strong></div>
                     <div className="flex justify-between text-base font-extrabold text-seedora-950 pt-2 border-t">
                       <span>الإجمالي</span><span>{formatPrice(total)}</span>
                     </div>

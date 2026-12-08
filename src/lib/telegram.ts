@@ -8,6 +8,7 @@ interface TelegramOrderPayload {
   orderCode: string;
   customerName: string;
   phone: string;
+  regionLabel: string;
   city: string;
   notes: string;
   subtotal: number;
@@ -48,6 +49,7 @@ export async function sendOrderTelegramNotification(order: TelegramOrderPayload)
     `👤 <b>العميل:</b> ${escapeHtml(order.customerName)}`,
     `📞 <b>الهاتف:</b> <code>${escapeHtml(order.phone)}</code>`,
     `💬 <a href="https://wa.me/${waPhone}">مراسلة العميل على واتساب</a>`,
+    `🗺️ <b>المنطقة:</b> ${escapeHtml(order.regionLabel)}`,
     `📍 <b>العنوان:</b> ${escapeHtml(order.city)}`,
   ];
 

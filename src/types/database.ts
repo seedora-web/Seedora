@@ -2,6 +2,8 @@ export type ProductCategory = 'tools' | 'seeds' | 'fertilizers' | 'pesticides';
 
 export type OrderStatus = 'pending' | 'confirmed' | 'shipping' | 'completed' | 'cancelled';
 
+export type DeliveryRegion = 'west_bank' | 'jerusalem' | 'interior';
+
 export interface Product {
   id: string;
   sku: string;
@@ -14,6 +16,8 @@ export interface Product {
   safety_note: string;
   image_url: string;
   is_active: boolean;
+  is_pinned?: boolean;
+  pin_order?: number;
   created_at: string;
   updated_at: string;
 }
@@ -32,6 +36,7 @@ export interface Order {
   order_code: string;
   customer_name: string;
   phone: string;
+  region?: DeliveryRegion;
   city: string;
   notes: string;
   status: OrderStatus;

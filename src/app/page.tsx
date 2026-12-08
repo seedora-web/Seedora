@@ -14,6 +14,8 @@ export default async function HomePage() {
       .from('products')
       .select('*')
       .eq('is_active', true)
+      .order('is_pinned', { ascending: false })
+      .order('pin_order', { ascending: true })
       .order('created_at', { ascending: false });
 
     if (error) {
