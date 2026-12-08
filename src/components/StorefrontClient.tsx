@@ -770,11 +770,11 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                     </div>
                   ))}
                   <div className="pt-4 border-t border-slate-200 space-y-2 text-sm">
-                    <div className="flex justify-between"><span>المجموع الفرعي</span><strong>{formatPrice(subtotal)}</strong></div>
-                    <div className="flex justify-between"><span>التوصيل ({getRegionLabel(region)})</span><strong>{formatPrice(deliveryFee)}</strong></div>
-                    <div className="flex justify-between text-base font-extrabold text-seedora-950 pt-2 border-t">
-                      <span>الإجمالي</span><span>{formatPrice(total)}</span>
+                    <div className="flex justify-between text-base font-extrabold text-seedora-950">
+                      <span>المجموع الفرعي</span>
+                      <span>{formatPrice(subtotal)}</span>
                     </div>
+                    <p className="text-xs text-slate-500">تُحسب رسوم التوصيل في الخطوة التالية بعد اختيار المنطقة.</p>
                     {belowMinOrder && (
                       <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold leading-relaxed">
                         الحد الأدنى للطلب هو <strong>{formatPrice(MIN_ORDER_AMOUNT)}</strong>. أضف أصنافاً بقيمة{' '}
