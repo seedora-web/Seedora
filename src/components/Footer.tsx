@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { MessageCircle, Phone, Sprout, Store } from 'lucide-react';
+import { Mail, MessageCircle, Phone, Sprout, Store } from 'lucide-react';
 
 export default function Footer() {
   const year = new Date().getFullYear();
@@ -36,6 +36,14 @@ export default function Footer() {
               <Phone className="w-4 h-4" />
               <span>واتساب:</span>
               <span dir="ltr">+972 59-841-0032</span>
+            </a>
+            <a
+              href="mailto:support@seedora-ps.com"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-seedora-cream/30 text-seedora-cream text-xs sm:text-sm font-extrabold transition-colors"
+            >
+              <Mail className="w-4 h-4" />
+              <span>الدعم:</span>
+              <span dir="ltr">support@seedora-ps.com</span>
             </a>
           </div>
         </div>

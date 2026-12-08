@@ -68,6 +68,7 @@ const storeJsonLd = {
   logo: 'https://seedora-ps.com/seedora-logo.png',
   image: 'https://seedora-ps.com/images/hero.jpg',
   telephone: '+972-59-841-0032',
+  email: 'support@seedora-ps.com',
   priceRange: '₪',
   areaServed: ['الضفة الغربية', 'القدس', 'الداخل'],
   description:
