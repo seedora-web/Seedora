@@ -3,6 +3,7 @@ import { initOpenNextCloudflareForDev } from '@opennextjs/cloudflare';
 initOpenNextCloudflareForDev();
 
 const isDev = process.env.NODE_ENV !== 'production';
+const hasMetaPixel = Boolean(process.env.NEXT_PUBLIC_META_PIXEL_ID?.trim());
 
 // Lock CSP to the exact configured Supabase project host when available
 let supabaseHttp = 'https://*.supabase.co';
@@ -19,11 +20,11 @@ try {
 
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}${hasMetaPixel ? ' https://connect.facebook.net' : ''}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  `img-src 'self' data: blob: ${supabaseHttp}`,
-  `connect-src 'self' ${supabaseHttp} ${supabaseWs}`,
+  `img-src 'self' data: blob: ${supabaseHttp}${hasMetaPixel ? ' https://www.facebook.com' : ''}`,
+  `connect-src 'self' ${supabaseHttp} ${supabaseWs}${hasMetaPixel ? ' https://www.facebook.com https://connect.facebook.net' : ''}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

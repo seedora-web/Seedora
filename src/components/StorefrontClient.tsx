@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   CheckCircle2,
@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import Navbar from '@/components/Navbar';
+import { trackMetaEvent } from '@/lib/meta-pixel';
 import Footer from '@/components/Footer';
 import { CATEGORIES, DELIVERY_REGIONS, formatDateTime, formatPrice, getCategoryLabel, getRegionFee, getRegionLabel } from '@/lib/constants';
 import type { CartItem, DeliveryRegion, Product, ProductCategory } from '@/types/database';
@@ -43,6 +44,26 @@ export default function StorefrontClient({ initialProducts, configError }: Store
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'default' | 'price-asc' | 'price-desc' | 'stock-desc'>('default');
   const [cart, setCart] = useState<CartItem[]>([]);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('seedora_cart_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved) as CartItem[];
+        if (Array.isArray(parsed)) setCart(parsed);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('seedora_cart_v1', JSON.stringify(cart));
+    } catch {
+      // ignore
+    }
+  }, [cart]);
   const [cartOpen, setCartOpen] = useState(false);
   const [cartStep, setCartStep] = useState<'items' | 'checkout' | 'success'>('items');
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
@@ -125,6 +146,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
       }
       return [...prev, { product, quantity: 1 }];
     });
+    trackMetaEvent('AddToCart', { content_ids: [product.sku], content_name: product.name, content_type: 'product', value: Number(product.price), currency: 'ILS' });
     notify(`تمت إضافة "${product.name}" إلى السلة`);
   };
 
@@ -209,6 +231,7 @@ export default function StorefrontClient({ initialProducts, configError }: Store
       });
       setCart([]);
       setCartStep('success');
+      trackMetaEvent('Purchase', { value: Number(data.total), currency: 'ILS' });
       notify(`تم تأكيد الطلب ${data.order_code} بنجاح`);
     } catch (err) {
       setCheckoutError(err instanceof Error ? err.message : 'حدث خطأ أثناء إرسال الطلب');
@@ -553,7 +576,15 @@ export default function StorefrontClient({ initialProducts, configError }: Store
                 </div>
               )}
               <div className="flex items-center justify-between pt-3 border-t border-slate-100 gap-3">
-                <span className="text-xs font-bold text-emerald-700">المتوفر: {detailProduct.stock}</span>
+                <div className="flex items-center gap-3">
+                  <span className="text-xs font-bold text-emerald-700">المتوفر: {detailProduct.stock}</span>
+                  <Link
+                    href={`/product/${encodeURIComponent(detailProduct.sku)}`}
+                    className="text-xs font-bold text-seedora-900 underline"
+                  >
+                    فتح صفحة المنتج
+                  </Link>
+                </div>
                 <button
                   type="button"
                   disabled={detailProduct.stock <= 0}

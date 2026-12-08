@@ -8,6 +8,7 @@ import {
   ArrowUp,
   BarChart3,
   GripVertical,
+  Link2,
   LogOut,
   MessageSquare,
   Package,
@@ -269,6 +270,17 @@ export default function AdminDashboardClient({
         .sort((a, b) => (a.pin_order ?? 0) - (b.pin_order ?? 0)),
     [products]
   );
+
+
+  const copyProductAdLink = async (p: Product) => {
+    const url = `${window.location.origin}/product/${encodeURIComponent(p.sku)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      notify(`تم نسخ رابط الإعلان: ${url}`);
+    } catch {
+      notify(url);
+    }
+  };
 
   const togglePin = async (p: Product) => {
     const nextPinned = !p.is_pinned;
@@ -665,6 +677,14 @@ export default function AdminDashboardClient({
                       >
                         {p.is_pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => copyProductAdLink(p)}
+                        className="p-2 rounded-xl bg-seedora-50 text-seedora-900"
+                        title="نسخ رابط المنتج لإعلانات ميتا"
+                      >
+                        <Link2 className="w-4 h-4" />
+                      </button>
                       <button type="button" onClick={() => openEditProduct(p)} className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold flex items-center gap-1">
                         <Pencil className="w-3.5 h-3.5" /> تعديل
                       </button>
@@ -737,6 +757,14 @@ export default function AdminDashboardClient({
                             title={p.is_pinned ? 'إلغاء التثبيت' : 'تثبيت في الأعلى'}
                           >
                             {p.is_pinned ? <PinOff className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => copyProductAdLink(p)}
+                            className="p-2 rounded-lg bg-seedora-50 hover:bg-seedora-100 text-seedora-900"
+                            title="نسخ رابط المنتج لإعلانات ميتا"
+                          >
+                            <Link2 className="w-4 h-4" />
                           </button>
                           <button type="button" onClick={() => openEditProduct(p)} className="p-2 rounded-lg bg-slate-100 hover:bg-seedora-100">
                             <Pencil className="w-4 h-4" />

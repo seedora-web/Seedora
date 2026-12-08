@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
+import MetaPixel from '@/components/MetaPixel';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://seedora-ps.com'),
@@ -92,7 +93,10 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(storeJsonLd) }}
         />
       </head>
-      <body className="font-sans min-h-[100dvh] flex flex-col antialiased">{children}</body>
+      <body className="font-sans min-h-[100dvh] flex flex-col antialiased">
+        <MetaPixel />
+        {children}
+      </body>
     </html>
   );
 }
