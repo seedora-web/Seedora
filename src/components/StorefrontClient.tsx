@@ -14,7 +14,6 @@ import {
   ShieldAlert,
   ShoppingBasket,
   ShoppingCart,
-  Sparkles,
   Sprout,
   Wrench,
   X,
@@ -343,10 +342,6 @@ export default function StorefrontClient({ initialProducts, configError }: Store
           />
           <div className="absolute inset-0 bg-gradient-to-l from-seedora-950/95 via-seedora-900/80 to-seedora-900/45" />
           <div className="relative z-10 p-5 sm:p-10 lg:p-12 max-w-2xl space-y-3 sm:space-y-4">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-seedora-cream/20 border border-seedora-cream/40 text-seedora-cream text-[11px] sm:text-xs font-bold">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>متجر Seedora الزراعي المتكامل</span>
-            </div>
             <h1 className="text-xl sm:text-4xl font-extrabold leading-snug sm:leading-tight">
               كل ما تحتاجه أرضك لتزدهر <span className="text-seedora-cream">بجودة موثوقة</span>
             </h1>
